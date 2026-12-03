@@ -1,6 +1,6 @@
 import argparse
 import csv
-import json
+from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter
 
@@ -9,6 +9,7 @@ import tensorflow as tf
 
 from scipy.io import loadmat
 
+from src.common import save_json
 from src.golden_model_e import GoldenModelE
 from src.metrics import image_metrics
 
@@ -57,6 +58,12 @@ def normalize(image):
     return image
 
 
+def rgb8_metric_pixels(image):
+    """Clip and round to nearest unsigned byte, then normalize for metrics."""
+    scaled = np.clip(np.asarray(image, dtype=np.float64), 0, 1) * 255
+    return np.floor(scaled + 0.5) / 255
+
+
 def main():
 
     parser = argparse.ArgumentParser()
@@ -87,7 +94,13 @@ def main():
         default=0
     )
 
+    parser.add_argument("--w8a8-ptq", help="Packed PTQ integer export directory")
+    parser.add_argument("--w8a8-qat", help="Packed QAT integer export directory")
+    parser.add_argument("--rgb8", action="store_true", help="Use a shared RGB8 metric domain")
+    parser.add_argument("--summary-only", action="store_true", help="Skip the per-block CSV")
     args = parser.parse_args()
+    if (args.w8a8_ptq or args.w8a8_qat) and not args.rgb8:
+        parser.error("Use --rgb8 for W8A8 comparisons")
 
     if args.limit < 0:
         raise ValueError("Limit must be >= 0")
@@ -95,10 +108,8 @@ def main():
     data_dir = Path(args.data)
     output_dir = Path(args.output)
 
-    output_dir.mkdir(
-        parents=True,
-        exist_ok=False
-    )
+    if output_dir.exists():
+        raise FileExistsError(f"Output directory already exists: {output_dir}")
 
     print("Loading SIDD Validation...")
 
@@ -138,39 +149,36 @@ def main():
         for name in FORMATS
     }
 
-    results = {
-        "noisy": [],
-        "fp32": [],
-        "q8_8": [],
-        "q4_12": [],
-        "q2_14": [],
-    }
+    # Import here because the standalone W8A8 evaluator shares read_mat/normalize.
+    from src.evaluate_w8a8 import W8A8ModelE, sha256_file
+
+    fp32_hash = sha256_file(args.model)
+    for model in models.values():
+        if model.manifest["checkpoint_sha256"] != fp32_hash:
+            raise ValueError("W16A16 export and FP32 checkpoint mismatch")
+    for name, path in (("w8a8_ptq", args.w8a8_ptq), ("w8a8_qat", args.w8a8_qat)):
+        if path:
+            model = W8A8ModelE.from_export(path)
+            if model.source_checkpoint_hash != fp32_hash:
+                raise ValueError(f"{name} export and FP32 checkpoint mismatch")
+            models[name] = model
+
+    results = {name: [] for name in ("noisy", "fp32", *models)}
 
     times = {
         name: 0.0
         for name in results
     }
 
+    output_dir.mkdir(parents=True, exist_ok=False)
     csv_path = output_dir / "metrics_per_block.csv"
-
-    with csv_path.open(
-        "w",
-        newline="",
-        encoding="utf-8"
-    ) as file:
-
-        writer = csv.DictWriter(
-            file,
-            fieldnames=[
-                "block",
-                "model",
-                "PSNR",
-                "SSIM",
-                "UQI"
-            ]
-        )
-
-        writer.writeheader()
+    stream = (nullcontext() if args.summary_only
+              else csv_path.open("w", newline="", encoding="utf-8"))
+    with stream as file:
+        writer = None
+        if file is not None:
+            writer = csv.DictWriter(file, fieldnames=["block", "model", "PSNR", "SSIM", "UQI"])
+            writer.writeheader()
 
         for i in range(count):
 
@@ -202,27 +210,27 @@ def main():
                     perf_counter() - start
                 )
 
+            if args.rgb8:
+                y = rgb8_metric_pixels(y)
             message = []
 
             for name, prediction in predictions.items():
 
-                metrics = image_metrics(
-                    y, prediction
-                )
+                if args.rgb8:
+                    prediction = rgb8_metric_pixels(prediction)
+                metrics = image_metrics(y, prediction)
 
                 results[name].append(metrics)
 
-                writer.writerow({
-                    "block": i + 1,
-                    "model": name,
-                    **metrics
-                })
+                if writer is not None:
+                    writer.writerow({"block": i + 1, "model": name, **metrics})
 
                 message.append(
                     f"{name}={metrics['PSNR']:.3f}"
                 )
 
-            file.flush()
+            if file is not None:
+                file.flush()
 
             print(
                 f"[{i + 1}/{count}] "
@@ -242,6 +250,9 @@ def main():
         }
 
         summary[name]["blocks"] = count
+        summary[name]["output_domain"] = (
+            "rgb8_nearest_ties_away_from_zero" if args.rgb8 else "normalized_native"
+        )
         summary[name]["inference_seconds"] = times[name]
 
         summary[name]["PSNR_drop"] = (
@@ -297,7 +308,7 @@ def main():
 
     print("\n========== CLIPPING ==========")
 
-    for name in FORMATS:
+    for name in models:
 
         row = summary[name]
 
@@ -310,10 +321,7 @@ def main():
 
     summary_path = output_dir / "summary.json"
 
-    summary_path.write_text(
-        json.dumps(summary, indent=2),
-        encoding="utf-8"
-    )
+    save_json(summary_path, summary)
 
     print("\nSaved results:", output_dir)
 
