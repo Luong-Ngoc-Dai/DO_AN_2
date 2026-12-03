@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "model": "two_skip_7conv_cae",
+  "architecture": "two_skip_cae",
+  "checkpoint_file": "final.keras",
+  "checkpoint_sha256": "57a127068dbb2604594f3f45d735346019d9b10bc78dd54b8758c8187b734911",
+  "input_layout": "NHWC",
+  "kernel_layout": "HWIO",
+  "flatten_order": "C",
+  "kernel_flat_address": "(((kh * Kw + kw) * Cin + ci) * Cout + co)",
+  "dtype": "float32",
+  "quantized": false,
+  "reference_input_shape": [
+    128,
+    128,
+    3
+  ],
+  "parameters": 40195,
+  "skip_connections": [
+    {
+      "name": "e_skip_half",
+      "sources": [
+        "e_conv_4",
+        "e_conv_2"
+      ],
+      "consumers": [
+        "e_conv_5"
+      ],
+      "input_shapes_at_reference": [
+        [
+          64,
+          64,
+          32
+        ],
+        [
+          64,
+          64,
+          32
+        ]
+      ],
+      "output_shape_at_reference": [
+        64,
+        64,
+        32
+      ]
+    },
+    {
+      "name": "e_skip_full",
+      "sources": [
+        "e_conv_6",
+        "e_conv_1"
+      ],
+      "consumers": [
+        "e_conv_7"
+      ],
+      "input_shapes_at_reference": [
+        [
+          128,
+          128,
+          16
+        ],
+        [
+          128,
+          128,
+          16
+        ]
+      ],
+      "output_shape_at_reference": [
+        128,
+        128,
+        16
+      ]
+    }
+  ],
+  "global_residual": {
+    "name": "e_residual_add",
+    "sources": [
+      "noisy_rgb",
+      "e_conv_7"
+    ],
+    "consumers": [],
+    "input_shapes_at_reference": [
+      [
+        128,
+        128,
+        3
+      ],
+      [
+        128,
+        128,
+        3
+      ]
+    ],
+    "output_shape_at_reference": [
+      128,
+      128,
+      3
+    ]
+  },
+  "note": "TensorFlow cross-correlation; do not flip kernels. Skip Adds follow Conv4/Conv6 ReLU, before Conv5/Conv7. No quantization or teacher.",
+  "layers": [
+    {
+      "index": 1,
+      "name": "e_conv_1",
+      "kernel_shape": [
+        3,
+        3,
+        3,
+        16
+      ],
+      "bias_shape": [
+        16
+      ],
+      "kernel_npy": "conv_01_kernel.npy",
+      "bias_npy": "conv_01_bias.npy",
+      "kernel_sha256": "0de64d4365ad050977d5a52169ac40eb17044810601a2092e25bf04867299d2e",
+      "bias_sha256": "1dd897dd4fe0992218a8454008dc3da84ebf694a7a5f4e1baa9b88695081e7c3"
+    },
+    {
+      "index": 2,
+      "name": "e_conv_2",
+      "kernel_shape": [
+        3,
+        3,
+        16,
+        32
+      ],
+      "bias_shape": [
+        32
+      ],
+      "kernel_npy": "conv_02_kernel.npy",
+      "bias_npy": "conv_02_bias.npy",
+      "kernel_sha256": "587034088561ae9719e020ae63abcd0e0ebc2cd2447c990b4fb0267f87a91c8a",
+      "bias_sha256": "aa54fbee5b7d9d1d44b611065dbe518cc83d5ea648722f7976e8a81681961571"
+    },
+    {
+      "index": 3,
+      "name": "e_conv_3",
+      "kernel_shape": [
+        3,
+        3,
+        32,
+        48
+      ],
+      "bias_shape": [
+        48
+      ],
+      "kernel_npy": "conv_03_kernel.npy",
+      "bias_npy": "conv_03_bias.npy",
+      "kernel_sha256": "2e54dc54252f086af945efef28601935d516c49d79f5907ad2cdeb9d79c6c61e",
+      "bias_sha256": "69aa3823bcefbd3d4ce2eb7909ef1f2bb82996566ca2bed78d4ed8764aad99ad"
+    },
+    {
+      "index": 4,
+      "name": "e_conv_4",
+      "kernel_shape": [
+        3,
+        3,
+        48,
+        32
+      ],
+      "bias_shape": [
+        32
+      ],
+      "kernel_npy": "conv_04_kernel.npy",
+      "bias_npy": "conv_04_bias.npy",
+      "kernel_sha256": "53b3f1d8933bf21298b84b3ceebc685d12fd283bf32d6c015a513711c2df0d10",
+      "bias_sha256": "25fbf187946559004cab7efe9fb9b122468d61cedf500c41ff8ebc482bc012fa"
+    },
+    {
+      "index": 5,
+      "name": "e_conv_5",
+      "kernel_shape": [
+        3,
+        3,
+        32,
+        16
+      ],
+      "bias_shape": [
+        16
+      ],
+      "kernel_npy": "conv_05_kernel.npy",
+      "bias_npy": "conv_05_bias.npy",
+      "kernel_sha256": "eec6c066cc0a0d7713da36b0d46482f26a0bc55b039aba8d97f95d155abbef99",
+      "bias_sha256": "d427555aaf6c130bb9a31e8588e01faed6d201164f7ccd82c464ff5e29c5d1ad"
+    },
+    {
+      "index": 6,
+      "name": "e_conv_6",
+      "kernel_shape": [
+        3,
+        3,
+        16,
+        16
+      ],
+      "bias_shape": [
+        16
+      ],
+      "kernel_npy": "conv_06_kernel.npy",
+      "bias_npy": "conv_06_bias.npy",
+      "kernel_sha256": "ed13a81f537e447cc9cc29da5a89ab6ed6fdb6531ffba69ded5c3b4d44ce888f",
+      "bias_sha256": "5999eaa6dcce03a6c4ad31fa5cb509fcd932acc6ff401c7d40518e11fee35d8f"
+    },
+    {
+      "index": 7,
+      "name": "e_conv_7",
+      "kernel_shape": [
+        3,
+        3,
+        16,
+        3
+      ],
+      "bias_shape": [
+        3
+      ],
+      "kernel_npy": "conv_07_kernel.npy",
+      "bias_npy": "conv_07_bias.npy",
+      "kernel_sha256": "515b5ffc3fc72020372d0ae3ed6b74aa3405579d3244f524f88618b9a58c2d43",
+      "bias_sha256": "f5fce731ed3f6097214114dba71bf25805983ab5dbe3bbaf3baec928ab5fceb1"
+    }
+  ]
+}
