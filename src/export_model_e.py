@@ -11,15 +11,20 @@ from .hardware import describe_layers
 from .model_e import build_two_skip_cae
 
 
+def load_model_e(path):
+    model = tf.keras.models.load_model(path, compile=False)
+    canonical = lambda graph: json.loads(json.dumps(graph.get_config()))
+    if canonical(model) != canonical(build_two_skip_cae()):
+        raise ValueError('Checkpoint is not the expected Model E graph')
+    return model
+
+
 def export_model_e(model_path, output):
     path, output = Path(model_path), Path(output)
     if output.exists():
         raise FileExistsError(f'Export directory already exists: {output}; choose a new directory')
     source_hash = sha256(path)
-    model = tf.keras.models.load_model(path, compile=False)
-    canonical = lambda graph: json.loads(json.dumps(graph.get_config()))
-    if canonical(model) != canonical(build_two_skip_cae()):
-        raise ValueError('Checkpoint is not the expected Model E graph')
+    model = load_model_e(path)
     convolutions = [layer for layer in model.layers if isinstance(layer, tf.keras.layers.Conv2D)]
     tensors = [layer.get_weights() for layer in convolutions]
     if any(array.dtype != np.float32 or not np.all(np.isfinite(array))

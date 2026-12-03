@@ -10,9 +10,71 @@ import tensorflow as tf
 from src.evaluate_quantized_model_e import (
     read_mat,
     normalize,
+    rgb8_metric_pixels,
 )
 
+from src.common import save_json
 from src.metrics import image_metrics
+from src.model_d import FILTERS
+
+CONV_NAMES = tuple(f"e_conv_{i}" for i in range(1, 8))
+CONV_INPUTS = (
+    "input", "e_conv_1", "e_conv_2", "e_conv_3",
+    "e_skip_half", "e_conv_5", "e_skip_full",
+)
+ACTIVATION_NAMES = {"input", "e_skip_half", "e_skip_full", *CONV_NAMES}
+INT32_MAX = np.iinfo(np.int32).max
+
+
+def quantization_plan(metadata):
+    """Read and cross-check the scale and shift contract of a W8A8 export."""
+    for name, bits in (("weight", 8), ("activation", 8), ("bias", 32), ("accumulator", 32)):
+        if metadata[f"{name}_bits"] != bits:
+            raise ValueError(f"Unexpected W8A8 {name} bit width")
+
+    fracs = metadata["activation_fractional_bits"]
+    if fracs.keys() != ACTIVATION_NAMES or any(
+        type(frac) is not int or not -8 <= frac <= 20 for frac in fracs.values()
+    ):
+        raise ValueError("Invalid activation fractional bits")
+
+    rows = metadata["layers"]
+    if len(rows) != len(CONV_NAMES):
+        raise ValueError("Expected seven convolution scale records")
+
+    weight_fracs = []
+    for i, (row, cin, cout) in enumerate(zip(rows, (3, *FILTERS[:-1]), FILTERS)):
+        wf = row["weight_frac"]
+        af = fracs[CONV_INPUTS[i]]
+        of = fracs[CONV_NAMES[i]]
+        if (row["layer"] != i + 1 or row["weight_shape"] != [3, 3, cin, cout]
+                or len(wf) != cout or any(type(f) is not int or not -8 <= f <= 20 for f in wf)
+                or row["input_frac"] != af or row["output_frac"] != of
+                or row["bias_frac"] != [f + af for f in wf]
+                or row["shift"] != [f + af - of for f in wf]):
+            raise ValueError(f"Invalid scale or shape metadata in {CONV_NAMES[i]}")
+        # The integer requantizer also supports left shifts. Limit their size
+        # so they fit even for the full INT32 accumulator domain.
+        if any(not -31 <= shift <= 62 for shift in row["shift"]):
+            raise ValueError(f"Unsupported requantization shift in {CONV_NAMES[i]}")
+        weight_fracs.append(np.asarray(wf, dtype=np.int32))
+    return dict(fracs), weight_fracs
+
+
+def accumulator_bound(weights, bias):
+    return 255 * np.abs(weights.astype(np.int64)).sum(axis=(0, 1, 2)) + np.abs(
+        bias.astype(np.int64)
+    )
+
+
+def read_mem(path, bits, count):
+    """Read a packed two's-complement export with exactly count words."""
+    with path.open(encoding="utf-8") as stream:
+        values = [int(line, 16) for line in stream]
+    if len(values) != count or any(not 0 <= value < (1 << bits) for value in values):
+        raise ValueError(f"Invalid {bits}-bit payload: {path}")
+    words = np.asarray(values, dtype=f"uint{bits}")
+    return words.view(f"int{bits}")
 
 
 def round_nearest(x):
@@ -131,6 +193,55 @@ class W8A8ModelE:
         self.stats = {}
         self.calibration_max = {}
 
+    @classmethod
+    def from_export(cls, output_dir):
+        """Run the exported integer tensors directly, without Keras or calibration."""
+        path = Path(output_dir)
+        manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
+        fracs, weight_fracs = quantization_plan(manifest)
+        if (manifest["kernel_layout"], manifest["flatten_order"], manifest["offset_unit"],
+                manifest["rounding"]) != ("HWIO", "C", "words", "nearest_ties_away_from_zero"):
+            raise ValueError("Unsupported integer export layout or rounding")
+
+        rows = manifest["layers"]
+        weights = read_mem(path / "weights.mem", 8, sum(np.prod(row["weight_shape"]) for row in rows))
+        biases = read_mem(path / "bias.mem", 32, sum(FILTERS))
+        engine = cls.__new__(cls)
+        engine.fracs = fracs
+        engine.stats = {}
+        engine.calibration_max = manifest.get("calibration_max", {})
+        engine.checkpoint_hash = manifest["checkpoint_sha256"]
+        engine.source_checkpoint_hash = manifest.get("source_checkpoint_sha256", engine.checkpoint_hash)
+        engine.layers = []
+        w_offset = b_offset = 0
+        for row, wf, cout in zip(rows, weight_fracs, FILTERS):
+            if row["weight_offset"] != w_offset or row["bias_offset"] != b_offset:
+                raise ValueError("Unexpected packed tensor offset")
+            next_w = w_offset + int(np.prod(row["weight_shape"]))
+            next_b = b_offset + cout
+            w = weights[w_offset:next_w].reshape(row["weight_shape"])
+            b = biases[b_offset:next_b]
+            bound = int(accumulator_bound(w, b).max())
+            if bound > INT32_MAX:
+                raise OverflowError("INT32 accumulator unsafe in integer export")
+            engine.layers.append({
+                **row, "weights": w, "bias": b, "weight_frac": wf,
+                "bias_frac": np.asarray(row["bias_frac"]),
+                "shift": np.asarray(row["shift"]), "accumulator_bound": bound,
+            })
+            w_offset, b_offset = next_w, next_b
+        return engine
+
+    @classmethod
+    def from_qat_checkpoint(cls, model, checkpoint_hash, metadata):
+        engine = cls.__new__(cls)
+        engine.fracs, weight_fracs = quantization_plan(metadata)
+        engine.stats = {}
+        engine.calibration_max = {}
+        engine.checkpoint_hash = checkpoint_hash
+        engine.quantize_weights(model=model, weight_fracs=weight_fracs)
+        return engine
+
     def calibrate(self, train_dir, count=64):
         train_dir = Path(train_dir)
 
@@ -235,35 +346,21 @@ class W8A8ModelE:
                 f"scale={2.0 ** (-frac):.8f}"
             )
 
-    def quantize_weights(self):
-        input_names = [
-            "input",
-            "e_conv_1",
-            "e_conv_2",
-            "e_conv_3",
-            "e_skip_half",
-            "e_conv_5",
-            "e_skip_full",
-        ]
-
+    def quantize_weights(self, *, model=None, weight_fracs=None):
         self.layers = []
 
         print("\n===== WEIGHT QUANTIZATION =====")
 
-        for i in range(7):
+        for i, name in enumerate(CONV_NAMES):
             prefix = f"conv_{i + 1:02d}"
-
-            w = np.load(
-                self.fp32_dir
-                / f"{prefix}_kernel.npy",
-                allow_pickle=False
-            ).astype(np.float64)
-
-            b = np.load(
-                self.fp32_dir
-                / f"{prefix}_bias.npy",
-                allow_pickle=False
-            ).astype(np.float64)
+            if model is None:
+                tensors = [
+                    np.load(self.fp32_dir / f"{prefix}_{kind}.npy", allow_pickle=False)
+                    for kind in ("kernel", "bias")
+                ]
+            else:
+                tensors = model.get_layer(name).get_weights()
+            w, b = (tensor.astype(np.float64) for tensor in tensors)
 
             if not (
                 np.all(np.isfinite(w))
@@ -275,7 +372,7 @@ class W8A8ModelE:
 
             cout = w.shape[-1]
 
-            wf = np.array([
+            wf = weight_fracs[i] if weight_fracs is not None else np.array([
                 choose_frac(
                     float(
                         np.max(np.abs(w[..., c]))
@@ -297,7 +394,7 @@ class W8A8ModelE:
                 wraw, -127, 127
             ).astype(np.int8)
 
-            af = self.fracs[input_names[i]]
+            af = self.fracs[CONV_INPUTS[i]]
 
             bf = wf + af
 
@@ -317,18 +414,8 @@ class W8A8ModelE:
 
             bq = braw.astype(np.int32)
 
-            # Conservative accumulator bound.
-            abs_sum = np.sum(
-                np.abs(wq.astype(np.int64)),
-                axis=(0, 1, 2)
-            )
-
-            bound = (
-                255 * abs_sum
-                + np.abs(bq.astype(np.int64))
-            )
-
-            if np.any(bound > 2147483647):
+            bound = accumulator_bound(wq, bq)
+            if np.any(bound > INT32_MAX):
                 raise OverflowError(
                     f"INT32 accumulator unsafe: {prefix}"
                 )
@@ -597,13 +684,21 @@ class W8A8ModelE:
             ]
         }
 
-    def export_mem(self, output_dir):
+    def clipping_report(self):
+        return {
+            name: {**row, "percentage": 100 * row["clipped"] / row["total"] if row["total"] else 0.0}
+            for name, row in self.stats.items()
+        }
+
+    def export_mem(self, output_dir, *, source_checkpoint_hash=None):
         output_dir = Path(output_dir)
 
         weights = []
         biases = []
 
         manifest = self.metadata()
+        if source_checkpoint_hash is not None:
+            manifest["source_checkpoint_sha256"] = source_checkpoint_hash
 
         for i, layer in enumerate(self.layers):
             w = layer["weights"].flatten(order="C")
@@ -649,8 +744,9 @@ class W8A8ModelE:
 def main():
     parser = argparse.ArgumentParser()
 
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--train-data", required=True)
+    parser.add_argument("--model")
+    parser.add_argument("--train-data")
+    parser.add_argument("--integer-export", help="Evaluate a packed W8A8 export without calibration")
     parser.add_argument("--data", required=True)
 
     parser.add_argument(
@@ -676,20 +772,20 @@ def main():
 
     args = parser.parse_args()
 
-    if args.calibration_patches <= 0:
-        raise ValueError("Invalid calibration count")
+    output = Path(args.output)
+    if output.exists():
+        parser.error("Output directory already exists; choose a new directory")
 
-    engine = W8A8ModelE(
-        args.model,
-        args.fp32
-    )
-
-    engine.calibrate(
-        args.train_data,
-        args.calibration_patches
-    )
-
-    engine.quantize_weights()
+    if args.integer_export:
+        if args.model or args.train_data or args.export_mem:
+            parser.error("--integer-export already contains weights and scales")
+        engine = W8A8ModelE.from_export(args.integer_export)
+    else:
+        if not args.model or not args.train_data or args.calibration_patches <= 0:
+            parser.error("PTQ requires --model, --train-data and a positive calibration count")
+        engine = W8A8ModelE(args.model, args.fp32)
+        engine.calibrate(args.train_data, args.calibration_patches)
+        engine.quantize_weights()
 
     print("\nLoading SIDD Validation...")
 
@@ -715,7 +811,7 @@ def main():
 
     for i in range(1280):
         x = normalize(noisy[i])
-        y = normalize(gt[i])
+        y = rgb8_metric_pixels(normalize(gt[i]))
 
         prediction = engine.predict(x)
 
@@ -741,6 +837,7 @@ def main():
     }
 
     summary["blocks"] = 1280
+    summary["output_domain"] = "rgb8_nearest_ties_away_from_zero"
     summary["elapsed_seconds"] = (
         perf_counter() - start
     )
@@ -762,16 +859,7 @@ def main():
         if total else 0.0
     )
 
-    summary["clipping_per_layer"] = {}
-
-    for name, v in engine.stats.items():
-        summary["clipping_per_layer"][name] = {
-            **v,
-            "percentage": (
-                100.0 * v["clipped"] / v["total"]
-                if v["total"] else 0.0
-            )
-        }
+    summary["clipping_per_layer"] = engine.clipping_report()
 
     summary["quantization"] = engine.metadata()
 
@@ -786,40 +874,9 @@ def main():
         f"{summary['activation_clipping_percent']:.8f}%"
     )
 
-    baseline_path = Path(
-        "exports/eval_quant_full/summary.json"
-    )
+    output.mkdir(parents=True, exist_ok=False)
 
-    if baseline_path.exists():
-        baseline = json.loads(
-            baseline_path.read_text(
-                encoding="utf-8"
-            )
-        )
-
-        if baseline["fp32"]["blocks"] == 1280:
-            reference = baseline["fp32"]["PSNR"]
-
-            summary["PSNR_drop"] = (
-                reference - summary["PSNR"]
-            )
-
-            print(
-                "PSNR drop vs saved FP32: "
-                f"{summary['PSNR_drop']:.4f} dB"
-            )
-
-    output = Path(args.output)
-
-    output.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
-    (output / "summary.json").write_text(
-        json.dumps(summary, indent=2),
-        encoding="utf-8"
-    )
+    save_json(output / "summary.json", summary)
 
     if args.export_mem:
         engine.export_mem(output)
