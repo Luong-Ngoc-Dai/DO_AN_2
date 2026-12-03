@@ -1,0 +1,204 @@
+{
+  "noisy": {
+    "PSNR": 23.662381963733772,
+    "SSIM": 0.32814097003511067,
+    "UQI": 0.8725093173660646,
+    "blocks": 1280,
+    "inference_seconds": 0.0,
+    "PSNR_drop": 11.05685213587362
+  },
+  "fp32": {
+    "PSNR": 34.71923409960739,
+    "SSIM": 0.808529796298005,
+    "UQI": 0.9800401073632656,
+    "blocks": 1280,
+    "inference_seconds": 68.10610140005883,
+    "PSNR_drop": 0.0
+  },
+  "q8_8": {
+    "PSNR": 34.56770706385562,
+    "SSIM": 0.8042836379086242,
+    "UQI": 0.9796944157608699,
+    "blocks": 1280,
+    "inference_seconds": 1341.246798000022,
+    "PSNR_drop": 0.1515270357517693,
+    "activation_clipped": 0,
+    "activation_clipping_percent": 0.0,
+    "clipping_per_layer": {
+      "input": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      },
+      "conv_1": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "conv_2": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "conv_3": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      },
+      "conv_4": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "skip_half": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "conv_5": {
+        "clipped": 0,
+        "total": 335544320,
+        "percentage": 0.0
+      },
+      "conv_6": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "skip_full": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "conv_7": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      }
+    }
+  },
+  "q4_12": {
+    "PSNR": 34.73092060178806,
+    "SSIM": 0.8085259993370023,
+    "UQI": 0.9800630627601207,
+    "blocks": 1280,
+    "inference_seconds": 1321.9658872000145,
+    "PSNR_drop": -0.011686502180666025,
+    "activation_clipped": 0,
+    "activation_clipping_percent": 0.0,
+    "clipping_per_layer": {
+      "input": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      },
+      "conv_1": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "conv_2": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "conv_3": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      },
+      "conv_4": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "skip_half": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "conv_5": {
+        "clipped": 0,
+        "total": 335544320,
+        "percentage": 0.0
+      },
+      "conv_6": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "skip_full": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "conv_7": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      }
+    }
+  },
+  "q2_14": {
+    "PSNR": 34.71680617499701,
+    "SSIM": 0.8085130829518246,
+    "UQI": 0.9800289421920656,
+    "blocks": 1280,
+    "inference_seconds": 1309.5550377001928,
+    "PSNR_drop": 0.0024279246103802166,
+    "activation_clipped": 0,
+    "activation_clipping_percent": 0.0,
+    "clipping_per_layer": {
+      "input": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      },
+      "conv_1": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "conv_2": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "conv_3": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      },
+      "conv_4": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "skip_half": {
+        "clipped": 0,
+        "total": 671088640,
+        "percentage": 0.0
+      },
+      "conv_5": {
+        "clipped": 0,
+        "total": 335544320,
+        "percentage": 0.0
+      },
+      "conv_6": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "skip_full": {
+        "clipped": 0,
+        "total": 1342177280,
+        "percentage": 0.0
+      },
+      "conv_7": {
+        "clipped": 0,
+        "total": 251658240,
+        "percentage": 0.0
+      }
+    }
+  }
+}
